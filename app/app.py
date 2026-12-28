@@ -1,7 +1,7 @@
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-import math
+
 import numpy as np
 import streamlit as st
 import pandas as pd
@@ -10,7 +10,7 @@ import plotly.graph_objects as go
 from scipy.stats import poisson
 from src.db import engine
 
-st.set_page_config(page_title="Bundesliga Match Intelligence", page_icon="âš½", layout="wide")
+st.set_page_config(page_title="Bundesliga Match Intelligence", page_icon="⚽", layout="wide")
 
 st.markdown("""
 <style>
@@ -25,12 +25,12 @@ st.markdown("""
 </style>
 """, unsafe_allow_html=True)
 
-st.title("Bundesliga Match Intelligence (2010â€“2025)")
-st.caption("Sports Data Engineering Warehouse â€¢ Margin-Adjusted Elo Engine â€¢ 10,000-Trial Poisson Monte Carlo Simulator")
+st.title("Bundesliga Match Intelligence (2010–2025)")
+st.caption("Sports Data Engineering Warehouse • Margin-Adjusted Elo Engine • 10,000-Trial Poisson Monte Carlo Simulator")
 
 kpis = pd.read_sql("""
     SELECT
-        (SELECT COUNT(*) FROM fact_match WHERE is_finished = TRUE) AS matches,
+        (SELECT COUNT(*) FROM fact_match WHERE is_finished = 1) AS matches,
         (SELECT COUNT(*) FROM fact_goal) AS goals,
         (SELECT COUNT(*) FROM dim_team) AS teams,
         (SELECT MAX(rating_after) FROM elo_rating) AS peak_elo
@@ -40,7 +40,7 @@ c1, c2, c3, c4 = st.columns(4)
 c1.metric("Completed Matches", f"{int(kpis['matches']):,}", "32 League-Seasons")
 c2.metric("Goals Tracked", f"{int(kpis['goals']):,}", "Minute-by-Minute")
 c3.metric("Clubs Analyzed", f"{int(kpis['teams'])}", "1. & 2. Bundesliga")
-c4.metric("All-Time Peak Elo", f"{kpis['peak_elo']:.1f}", "FC Bayern MÃ¼nchen")
+c4.metric("All-Time Peak Elo", f"{kpis['peak_elo']:.1f}", "FC Bayern München")
 st.divider()
 
 page = st.sidebar.radio("Analytics Modules", [
@@ -53,18 +53,22 @@ page = st.sidebar.radio("Analytics Modules", [
     "7. Pipeline & DQ Observability"
 ])
 
-if page == "1. Live Head-to-Head Match Simulator":
-    st.subheader("Interactive Elo + Poisson Match Predictor & Club Radar")
-    latest_elo = pd.read_sql("""
-        WITH latest AS (
-            SELECT DISTINCT ON (e.team_id) e.team_id, dt.team_name, e.rating_after
+def get_latest_elo():
+    return pd.read_sql("""
+        WITH ranked AS (
+            SELECT e.team_id, dt.team_name, e.rating_after, m.season_start_year,
+                   ROW_NUMBER() OVER (PARTITION BY e.team_id ORDER BY m.kickoff_utc DESC, m.match_id DESC) AS rn
             FROM elo_rating e
             JOIN dim_team dt ON e.team_id = dt.team_id
             JOIN fact_match m ON e.match_id = m.match_id
-            ORDER BY e.team_id, m.kickoff_utc DESC, m.match_id DESC
         )
-        SELECT * FROM latest ORDER BY rating_after DESC
+        SELECT team_id, team_name, rating_after, season_start_year
+        FROM ranked WHERE rn = 1 ORDER BY rating_after DESC
     """, engine)
+
+if page == "1. Live Head-to-Head Match Simulator":
+    st.subheader("Interactive Elo + Poisson Match Predictor & Club Radar")
+    latest_elo = get_latest_elo()
     clubs = latest_elo["team_name"].tolist()
     elo_map = dict(zip(latest_elo["team_name"], latest_elo["rating_after"]))
     id_map = dict(zip(latest_elo["team_name"], latest_elo["team_id"]))
@@ -115,11 +119,11 @@ if page == "1. Live Head-to-Head Match Simulator":
                    AVG(CASE WHEN gf > ga THEN 100.0 ELSE 0.0 END) AS win_rate,
                    AVG(CASE WHEN ga = 0 THEN 100.0 ELSE 0.0 END) AS clean_sheet_rate
             FROM (
-                SELECT home_team_id AS team_id, home_goals_ft AS gf, away_goals_ft AS ga FROM fact_match WHERE is_finished = TRUE
+                SELECT home_team_id AS team_id, home_goals_ft AS gf, away_goals_ft AS ga FROM fact_match WHERE is_finished = 1
                 UNION ALL
-                SELECT away_team_id AS team_id, away_goals_ft AS gf, home_goals_ft AS ga FROM fact_match WHERE is_finished = TRUE
+                SELECT away_team_id AS team_id, away_goals_ft AS gf, home_goals_ft AS ga FROM fact_match WHERE is_finished = 1
             ) t
-            WHERE team_id IN ({id_map[home_team]}, {id_map[away_team]})
+            WHERE team_id IN ({int(id_map[home_team])}, {int(id_map[away_team])})
             GROUP BY team_id
         """
         st_df = pd.read_sql(stats_sql, engine).set_index("team_id")
@@ -127,24 +131,24 @@ if page == "1. Live Head-to-Head Match Simulator":
         def get_vals(tid, elo_v):
             r = st_df.loc[tid]
             return [
-                min(r["avg_gf"] / 2.8 * 100, 100),
-                max(100 - r["avg_ga"] / 2.5 * 100, 10),
-                r["win_rate"],
-                r["clean_sheet_rate"] * 2.0,
+                min(float(r["avg_gf"]) / 2.8 * 100, 100),
+                max(100 - float(r["avg_ga"]) / 2.5 * 100, 10),
+                float(r["win_rate"]),
+                float(r["clean_sheet_rate"]) * 2.0,
                 (elo_v - 1300) / 6.0
             ]
         fig_rad = go.Figure()
-        fig_rad.add_trace(go.Scatterpolar(r=get_vals(id_map[home_team], rh), theta=cats, fill="toself", name=home_team, line_color="#d20515"))
-        fig_rad.add_trace(go.Scatterpolar(r=get_vals(id_map[away_team], ra), theta=cats, fill="toself", name=away_team, line_color="#00a8e8"))
+        fig_rad.add_trace(go.Scatterpolar(r=get_vals(int(id_map[home_team]), rh), theta=cats, fill="toself", name=home_team, line_color="#d20515"))
+        fig_rad.add_trace(go.Scatterpolar(r=get_vals(int(id_map[away_team]), ra), theta=cats, fill="toself", name=away_team, line_color="#00a8e8"))
         fig_rad.update_layout(polar=dict(radialaxis=dict(visible=True, range=[0, 100])), title="Tactical Club Comparison Radar")
         right.plotly_chart(fig_rad, use_container_width=True)
 
 elif page == "2. Monte Carlo Season Forecast":
     lg = st.selectbox("Select Division", ["bl1", "bl2"], format_func=lambda x: "1. Bundesliga (BL1)" if x == "bl1" else "2. Bundesliga (BL2)")
     df = pd.read_sql(f"""
-        SELECT dt.team_name AS Team, s.as_of_matchday AS Matchday, s.expected_points AS Exp_Pts,
-               ROUND(s.p_title*100, 1) AS Title_Pct, ROUND(s.p_top4*100, 1) AS Top4_Pct,
-               ROUND(s.p_relegation*100, 1) AS Relegation_Pct
+        SELECT dt.team_name AS team, s.as_of_matchday AS matchday, s.expected_points AS exp_pts,
+               ROUND(s.p_title*100, 1) AS title_pct, ROUND(s.p_top4*100, 1) AS top4_pct,
+               ROUND(s.p_relegation*100, 1) AS relegation_pct
         FROM sim_results s JOIN dim_team dt ON s.team_id = dt.team_id
         WHERE s.league_shortcut = '{lg}' ORDER BY s.expected_points DESC
     """, engine)
@@ -160,17 +164,7 @@ elif page == "2. Monte Carlo Season Forecast":
 elif page == "3. Elo Power & Trajectory":
     tab1, tab2 = st.tabs(["Current Power Rankings", "Club Elo History Over Time"])
     with tab1:
-        df = pd.read_sql("""
-            WITH latest AS (
-                SELECT DISTINCT ON (e.team_id) e.team_id, dt.team_name, e.rating_after, m.season_start_year, m.kickoff_utc
-                FROM elo_rating e
-                JOIN dim_team dt ON e.team_id = dt.team_id
-                JOIN fact_match m ON e.match_id = m.match_id
-                ORDER BY e.team_id, m.kickoff_utc DESC, m.match_id DESC
-            )
-            SELECT team_name AS Team, rating_after AS Current_Elo, season_start_year AS Last_Season
-            FROM latest ORDER BY rating_after DESC LIMIT 20
-        """, engine)
+        df = get_latest_elo().head(20).rename(columns={"team_name": "team", "rating_after": "current_elo", "season_start_year": "last_season"})
         fig = px.bar(df.head(15).iloc[::-1], x="current_elo", y="team", orientation="h",
                      color="current_elo", color_continuous_scale="Reds", text="current_elo",
                      title="Top 15 German Clubs by Current Elo Rating")
@@ -178,12 +172,12 @@ elif page == "3. Elo Power & Trajectory":
         st.plotly_chart(fig, use_container_width=True)
     with tab2:
         clubs = pd.read_sql("SELECT DISTINCT dt.team_name FROM elo_rating e JOIN dim_team dt ON e.team_id = dt.team_id ORDER BY 1", engine)["team_name"].tolist()
-        defaults = [c for c in ["FC Bayern MÃ¼nchen", "Borussia Dortmund", "Bayer 04 Leverkusen", "RB Leipzig"] if c in clubs]
+        defaults = [c for c in ["FC Bayern München", "Borussia Dortmund", "Bayer 04 Leverkusen", "RB Leipzig"] if c in clubs]
         picked = st.multiselect("Compare Club Elo Trajectories (2010-2025)", clubs, default=defaults or clubs[:3])
         if picked:
             placeholders = ",".join([f"'{c.replace(chr(39), chr(39)*2)}'" for c in picked])
             hist = pd.read_sql(f"""
-                SELECT dt.team_name AS Team, m.kickoff_utc AS Date, e.rating_after AS Elo
+                SELECT dt.team_name AS team, m.kickoff_utc AS date, e.rating_after AS elo
                 FROM elo_rating e
                 JOIN dim_team dt ON e.team_id = dt.team_id
                 JOIN fact_match m ON e.match_id = m.match_id
@@ -194,11 +188,11 @@ elif page == "3. Elo Power & Trajectory":
 
 elif page == "4. Home Advantage & COVID Era":
     df = pd.read_sql("""
-        SELECT league_shortcut AS League, season_start_year AS Season,
-               ROUND(AVG(CASE WHEN home_goals_ft > away_goals_ft THEN 1.0 ELSE 0.0 END)*100, 1) AS Home_Win_Pct,
-               ROUND(AVG(CASE WHEN home_goals_ft = away_goals_ft THEN 1.0 ELSE 0.0 END)*100, 1) AS Draw_Pct,
-               ROUND(AVG(CASE WHEN home_goals_ft < away_goals_ft THEN 1.0 ELSE 0.0 END)*100, 1) AS Away_Win_Pct
-        FROM fact_match WHERE is_finished = TRUE GROUP BY 1, 2 ORDER BY 2
+        SELECT league_shortcut AS league, season_start_year AS season,
+               ROUND(AVG(CASE WHEN home_goals_ft > away_goals_ft THEN 1.0 ELSE 0.0 END)*100, 1) AS home_win_pct,
+               ROUND(AVG(CASE WHEN home_goals_ft = away_goals_ft THEN 1.0 ELSE 0.0 END)*100, 1) AS draw_pct,
+               ROUND(AVG(CASE WHEN home_goals_ft < away_goals_ft THEN 1.0 ELSE 0.0 END)*100, 1) AS away_win_pct
+        FROM fact_match WHERE is_finished = 1 GROUP BY 1, 2 ORDER BY 2
     """, engine)
     fig = px.line(df, x="season", y="home_win_pct", color="league", markers=True,
                   color_discrete_map={"bl1": "#d20515", "bl2": "#00a8e8"},
@@ -212,8 +206,8 @@ elif page == "5. Goal Timing & Top Scorers":
     g_min = pd.read_sql("""
         SELECT CASE WHEN minute <= 15 THEN '01-15' WHEN minute <= 30 THEN '16-30'
                     WHEN minute <= 45 THEN '31-45+' WHEN minute <= 60 THEN '46-60'
-                    WHEN minute <= 75 THEN '61-75' ELSE '76-90+' END AS Window,
-               COUNT(*) AS Goals
+                    WHEN minute <= 75 THEN '61-75' ELSE '76-90+' END AS window,
+               COUNT(*) AS goals
         FROM fact_goal WHERE minute IS NOT NULL GROUP BY 1 ORDER BY 1
     """, engine)
     fig = px.bar(g_min, x="window", y="goals", color="goals", color_continuous_scale="OrRd",
@@ -223,9 +217,9 @@ elif page == "5. Goal Timing & Top Scorers":
 
     top_s = pd.read_sql("""
         SELECT TRIM(scorer_name) AS Scorer, COUNT(*) AS Goals,
-               SUM(CASE WHEN is_penalty THEN 1 ELSE 0 END) AS Penalties
+               SUM(CASE WHEN is_penalty = 1 THEN 1 ELSE 0 END) AS Penalties
         FROM fact_goal
-        WHERE scorer_name IS NOT NULL AND TRIM(scorer_name) <> '' AND is_own_goal = FALSE
+        WHERE scorer_name IS NOT NULL AND TRIM(scorer_name) <> '' AND is_own_goal = 0
         GROUP BY 1 ORDER BY 2 DESC LIMIT 15
     """, engine)
     c2.subheader("Top Named Goal Scorers (2010-2025)")
@@ -238,7 +232,7 @@ elif page == "6. Yo-Yo Clubs & Stadiums":
                COUNT(DISTINCT CASE WHEN m.league_shortcut='bl1' THEN m.season_start_year END) AS BL1_Seasons,
                COUNT(DISTINCT CASE WHEN m.league_shortcut='bl2' THEN m.season_start_year END) AS BL2_Seasons
         FROM fact_match m JOIN dim_team dt ON m.home_team_id = dt.team_id
-        GROUP BY 1 HAVING COUNT(DISTINCT m.league_shortcut) = 2 ORDER BY (COUNT(DISTINCT m.season_start_year)) DESC
+        GROUP BY 1 HAVING COUNT(DISTINCT m.league_shortcut) = 2 ORDER BY COUNT(DISTINCT m.season_start_year) DESC
     """, engine)
     c1.subheader("Promotion / Relegation Yo-Yo Clubs")
     c1.dataframe(yoyo, use_container_width=True, hide_index=True)
